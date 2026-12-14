@@ -12,7 +12,8 @@ WORKDIR /app
 COPY requirements-prod.txt .
 RUN pip install --no-cache-dir --prefer-binary -r requirements-prod.txt
 
-# Copy only the app package — everything else (evals/, ui/, DATA/, DOCS/) stays out
+# Copy only the app package and lightweight local fallback chunks
 COPY app/ ./app/
+COPY processed_data/true/ ./processed_data/true/
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080}"]
