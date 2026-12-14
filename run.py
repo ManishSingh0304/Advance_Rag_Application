@@ -18,16 +18,16 @@ ENV_FILE = ROOT / ".env"
 ENV_EXAMPLE = ROOT / ".env.example"
 REQUIREMENTS = ROOT / "requirements.txt"
 
-CORE_IMPORTS = (
+CORE_DISTRIBUTIONS = (
     "fastapi",
     "uvicorn",
     "streamlit",
     "langgraph",
-    "portkey_ai",
-    "qdrant_client",
+    "portkey-ai",
+    "qdrant-client",
     "flashrank",
     "nemoguardrails",
-    "langchain_google_genai",
+    "langchain-google-genai",
     "logfire",
 )
 
@@ -46,24 +46,13 @@ def _venv_python(venv_dir: Path) -> Path:
     return venv_dir / "bin" / "python"
 
 
-def _ensure_venv(use_system: bool) -> Path:
-    if use_system:
-        return Path(sys.executable)
-
-    for candidate in (ROOT / ".venv", ROOT / "tenvv"):
-        py = _venv_python(candidate)
-        if py.exists():
-            print(f"[setup] Using virtual environment: {candidate.name}")
-            return py
-
-    venv_dir = ROOT / ".venv"
-    print(f"[setup] Creating virtual environment at {venv_dir}...")
-    subprocess.check_call([sys.executable, "-m", "venv", str(venv_dir)], cwd=ROOT)
-    return _venv_python(venv_dir)
-
-
 def _deps_installed(python_exe: Path) -> bool:
-    check_code = "; ".join(f"import {mod}" for mod in CORE_IMPORTS)
+    """Fast (<0.2s) metadata check — avoids importing heavy ML/LLM libraries."""
+    dists = ", ".join(repr(d) for d in CORE_DISTRIBUTIONS)
+    check_code = (
+        "import importlib.metadata as m; "
+        f"[m.version(d) for d in ({dists},)]"
+    )
     res = subprocess.run(
         [str(python_exe), "-c", check_code],
         cwd=ROOT,
@@ -73,12 +62,33 @@ def _deps_installed(python_exe: Path) -> bool:
     return res.returncode == 0
 
 
+def _ensure_python(force_venv: bool) -> Path:
+    if not force_venv:
+        for candidate in (ROOT / ".venv", ROOT / "tenvv"):
+            py = _venv_python(candidate)
+            if py.exists() and _deps_installed(py):
+                print(f"[setup] Using virtual environment: {candidate.name}")
+                return py
+
+        sys_py = Path(sys.executable)
+        if _deps_installed(sys_py):
+            print(f"[setup] Using current Python (dependencies already installed): {sys_py}")
+            return sys_py
+
+    venv_dir = ROOT / ".venv"
+    py = _venv_python(venv_dir)
+    if not py.exists():
+        print(f"[setup] Creating virtual environment at {venv_dir} (first run only)...")
+        subprocess.check_call([sys.executable, "-m", "venv", str(venv_dir)], cwd=ROOT)
+    return py
+
+
 def _ensure_dependencies(python_exe: Path, force_install: bool) -> None:
     if not force_install and _deps_installed(python_exe):
-        print("[setup] All core dependencies already installed.")
+        print("[setup] All core dependencies verified.")
         return
 
-    print(f"[setup] Installing dependencies from {REQUIREMENTS.name}...")
+    print(f"[setup] Installing dependencies from {REQUIREMENTS.name} (this may take a few minutes on first run)...")
     subprocess.check_call(
         [str(python_exe), "-m", "pip", "install", "--upgrade", "pip"],
         cwd=ROOT,
@@ -114,7 +124,7 @@ def _ensure_env_file() -> list[str]:
     return missing
 
 
-def _wait_for_backend(url: str, proc: subprocess.Popen[bytes], timeout_s: int = 90) -> bool:
+def _wait_for_backend(url: str, proc: subprocess.Popen[bytes], timeout_s: int = 120) -> bool:
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         if proc.poll() is not None:
@@ -124,7 +134,7 @@ def _wait_for_backend(url: str, proc: subprocess.Popen[bytes], timeout_s: int = 
                 if resp.status == 200:
                     return True
         except (urllib.error.URLError, TimeoutError, OSError):
-            time.sleep(1)
+            time.sleep(0.5)
     return False
 
 
@@ -140,15 +150,15 @@ def _terminate(proc: subprocess.Popen[bytes] | None) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Setup and run Enterprise Agentic RAG.")
-    parser.add_argument("--setup-only", action="store_true", help="Install dependencies and check .env without launching servers.")
+    parser.add_argument("--setup-only", action="store_true", help="Verify/install dependencies and .env without launching servers.")
     parser.add_argument("--install", action="store_true", help="Force reinstall requirements.txt.")
-    parser.add_argument("--system", action="store_true", help="Use current Python interpreter instead of creating/using .venv.")
+    parser.add_argument("--venv", action="store_true", help="Force creating/using local .venv even if global Python has deps.")
     parser.add_argument("--evals", action="store_true", help="Launch the RAGAS Evaluation Streamlit app instead of the chat UI.")
     parser.add_argument("--backend-port", type=int, default=8000, help="FastAPI backend port (default: 8000).")
     parser.add_argument("--ui-port", type=int, default=8501, help="Streamlit UI port (default: 8501).")
     args = parser.parse_args()
 
-    python_exe = _ensure_venv(use_system=args.system)
+    python_exe = _ensure_python(force_venv=args.venv)
     _ensure_dependencies(python_exe, force_install=args.install)
     _ensure_env_file()
 
@@ -187,7 +197,7 @@ def main() -> int:
         backend_proc = subprocess.Popen(backend_cmd, cwd=ROOT, env=env)
 
         health_url = f"http://127.0.0.1:{args.backend_port}/"
-        if not _wait_for_backend(health_url, backend_proc, timeout_s=90):
+        if not _wait_for_backend(health_url, backend_proc, timeout_s=120):
             print("[error] Backend failed to start or timed out. Check logs above.")
             _terminate(backend_proc)
             return 1

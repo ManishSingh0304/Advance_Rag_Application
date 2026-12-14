@@ -129,9 +129,9 @@ python run.py
 ```
 
 Useful launcher flags:
-- `python run.py --setup-only` — create `.venv`, install dependencies, and initialize `.env` without starting servers
+- `python run.py --setup-only` — verify/install dependencies and initialize `.env` without starting servers
 - `python run.py --evals` — launch the backend + RAGAS Evaluation UI (`evals/app.py`)
-- `python run.py --system` — use your active/global Python environment instead of `.venv`
+- `python run.py --venv` — force creating/using a local `.venv` even if global Python already has dependencies installed
 
 ### Manual Setup (Step-by-Step)
 
@@ -207,8 +207,9 @@ You can deploy the full stack on free tiers with a split **Backend + Frontend** 
 2. **FastAPI Backend (`Dockerfile` / `requirements-prod.txt`)**:
    - Deploy `app.main:app` using `Dockerfile` (port `8080`) on a container host with a free tier (e.g., Google Cloud Run free tier, Render, Hugging Face Spaces Docker, or Koyeb).
    - **Note on free-tier RAM/cold starts**: `nemoguardrails` + `flashrank` + `onnxruntime` require ~512 MB–1 GB RAM; 512 MB instances (e.g. Render Free) may hit memory pressure or 50s+ cold-start sleep delays.
-3. **Streamlit Frontend (`ui/st_cloud_ui.py`)**:
+3. **Streamlit Frontend (`ui/st_cloud_ui.py` + `ui/requirements.txt`)**:
    - Deploy `ui/st_cloud_ui.py` to **Streamlit Community Cloud** (free).
+   - A minimal `ui/requirements.txt` (`streamlit`, `requests`, `logfire`, `python-dotenv`) is included so Streamlit Cloud does not install heavy backend/eval dependencies (`ragas`, `sentence-transformers`, `nemoguardrails`).
    - Set `BACKEND_URL` (your deployed FastAPI URL) and optional `LOGFIRE_TOKEN` in Streamlit **App Secrets**.
 
 ---
