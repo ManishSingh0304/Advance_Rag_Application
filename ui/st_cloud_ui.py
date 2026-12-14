@@ -5,11 +5,20 @@ import requests
 import logfire
 import streamlit as st
 
+def _get_secret(key: str, default: str = "") -> str:
+    try:
+        val = st.secrets.get(key)
+        if val:
+            return str(val)
+    except Exception:
+        pass
+    return os.getenv(key, default)
+
+
 # Initialize Logfire safely for Streamlit Cloud
 try:
-    token = st.secrets.get("LOGFIRE_TOKEN", os.getenv("LOGFIRE_TOKEN")) or None
+    token = _get_secret("LOGFIRE_TOKEN") or None
     logfire.configure(token=token, send_to_logfire="if-token-present")
-    logfire.instrument_requests()
     LOGFIRE_STATUS = "Connected" if token else "Local (No Token)"
 except Exception:
     LOGFIRE_STATUS = "Standby"
@@ -72,12 +81,14 @@ if "pending_prompt" not in st.session_state:
     st.session_state.pending_prompt = None
 
 
-def _check_backend(url: str) -> bool:
+def _check_backend(url: str, timeout: int = 15) -> tuple[bool, str]:
     try:
-        r = requests.get(f"{url}/", timeout=5)
-        return r.status_code == 200
-    except Exception:
-        return False
+        r = requests.get(f"{url}/", timeout=timeout)
+        if r.status_code == 200:
+            return True, "Online"
+        return False, f"HTTP {r.status_code}"
+    except Exception as e:
+        return False, type(e).__name__
 
 
 def _render_assistant_meta(msg: dict) -> None:
@@ -117,15 +128,24 @@ def _render_assistant_meta(msg: dict) -> None:
 
 
 # --- SIDEBAR ---
-base_url = st.secrets.get("BACKEND_URL", os.getenv("BACKEND_URL", "http://localhost:8000")).rstrip("/")
+base_url = _get_secret("BACKEND_URL", "http://localhost:8000").rstrip("/")
 with st.sidebar:
     st.title("🧠 Agent OS")
-    is_online = _check_backend(base_url)
+    is_online, status_detail = _check_backend(base_url)
 
     if is_online:
         st.success("🟢 Backend Online")
     else:
-        st.warning("🟡 Backend Sleeping / Unreachable")
+        st.warning(f"🟡 Backend Sleeping / Unreachable ({status_detail})")
+        if st.button("🔄 Wake / Retry Backend", use_container_width=True):
+            with st.spinner("Waking Render backend (up to 60s)..."):
+                _check_backend(base_url, timeout=60)
+            st.rerun()
+
+    if "localhost" in base_url or "127.0.0.1" in base_url:
+        st.error("⚠️ `BACKEND_URL` is not set in Streamlit Secrets — still pointing to localhost.")
+    else:
+        st.caption(f"API: `{base_url}`")
 
     st.info(f"Thread ID: `{st.session_state.session_id[:8]}`")
     st.caption(f"Logfire: {LOGFIRE_STATUS}")
