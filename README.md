@@ -91,6 +91,8 @@ graph TD
 ├── DATA/                        # Sample datasets (true_data tracked; noisy_data gitignored)
 ├── ARCHITECTURE.md              # Multi-view Mermaid architecture diagrams
 ├── Dockerfile                   # Cloud Run production container (uses requirements-prod.txt)
+├── run.py                       # One-command setup + backend & frontend launcher
+├── .env.example                 # Environment variable template
 ├── requirements.txt             # Full local + evaluation dependencies
 └── requirements-prod.txt        # Pinned production API dependencies
 ```
@@ -118,48 +120,53 @@ graph TD
 
 ## 🚀 Getting Started
 
-### 1. Create a virtual environment & install dependencies
+### ⚡ One-Command Setup & Launch (Recommended)
+
+Run both the FastAPI backend (`:8000`) and Streamlit UI (`:8501`) with a single command. `run.py` automatically creates `.venv` (or reuses `tenvv`), installs `requirements.txt` if missing, creates `.env` from `.env.example`, verifies required API keys, waits for the backend health check, and starts the UI:
 
 ```powershell
-python -m venv tenvv
-.\tenvv\Scripts\activate
+python run.py
+```
+
+Useful launcher flags:
+- `python run.py --setup-only` — create `.venv`, install dependencies, and initialize `.env` without starting servers
+- `python run.py --evals` — launch the backend + RAGAS Evaluation UI (`evals/app.py`)
+- `python run.py --system` — use your active/global Python environment instead of `.venv`
+
+### Manual Setup (Step-by-Step)
+
+#### 1. Create a virtual environment & install dependencies
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### 2. Configure environment variables
+#### 2. Configure environment variables
 
-Create a `.env` file in the project root (see [DOCS/05_ENVIRONMENT_VARIABLES.md](DOCS/05_ENVIRONMENT_VARIABLES.md) for details):
+Copy `.env.example` to `.env` (or let `python run.py` create it) and fill in your keys (see [DOCS/05_ENVIRONMENT_VARIABLES.md](DOCS/05_ENVIRONMENT_VARIABLES.md) for details):
 
 ```env
-# Groq Reasoning Engine
+# Required
 GROQ_API_KEY=""
 GROQ_FALLBACK_API_KEY=""
-
-# Portkey LLM Gateway
 PORTKEY_API_KEY=""
-
-# Qdrant Vector DB
 QDRANT_API_KEY=""
 QDRANT_CLUSTER_ENDPOINT=""        # e.g. https://your-cluster.cloud.qdrant.io:6333
-
-# Gemini Embeddings
 GEMINI_API_KEY=""
 
-# Observability (Pydantic Logfire + LangSmith)
+# Optional Observability & Eval Judge
 LOGFIRE_TOKEN=""
-LANGSMITH_TRACING=true
+LANGSMITH_TRACING=false
 LANGSMITH_ENDPOINT=https://api.smith.langchain.com
 LANGSMITH_API_KEY=""
 LANGSMITH_PROJECT="rag_scale_test"
-
-# Streamlit UI -> FastAPI Backend
 BACKEND_URL="http://127.0.0.1:8000"
-
-# Dedicated Groq key for RAGAS Eval Judge
 JUDGE_GROQ=""
 ```
 
-### 3. Run data ingestion
+#### 3. Run data ingestion
 
 Parses documents under `DATA/` (note: `DATA/true_data/` is included in the repository; `DATA/noisy_data/` is excluded from Git via `.gitignore` due to its ~97 MB size), chunks text, saves JSON to `processed_data/`, and indexes vectors in Qdrant:
 
@@ -169,7 +176,7 @@ python -m app.ingestion.processor DATA --wipe
 
 > Use `--wipe` to drop and recreate the Qdrant collection; omit `--wipe` to append to the existing collection.
 
-### 4. Launch the backend & chat UI
+#### 4. Launch the backend & chat UI manually
 
 ```powershell
 # Terminal 1 — FastAPI backend
@@ -179,14 +186,30 @@ uvicorn app.main:app --reload --port 8000
 streamlit run ui/app.py
 ```
 
-### 5. Run with Docker (optional)
+#### 5. Run with Docker (optional)
 
-`Dockerfile` builds a lightweight production image using `requirements-prod.txt` (API-only, port `8080`):
+`Dockerfile` builds an API-only production image using `requirements-prod.txt` (port `8080`):
 
 ```powershell
 docker build -t enterprise-agentic-rag .
 docker run --env-file .env -p 8080:8080 enterprise-agentic-rag
 ```
+
+---
+
+## ☁️ Free Deployment Guide
+
+You can deploy the full stack on free tiers with a split **Backend + Frontend** setup:
+
+1. **Vector DB & APIs (Free Tiers)**:
+   - **Qdrant Cloud**: Free 1 GB cluster (ensure `python -m app.ingestion.processor DATA` has indexed your documents first).
+   - **Groq**, **Gemini**, **Portkey**, **Logfire**, **LangSmith**: Free developer tiers work out of the box.
+2. **FastAPI Backend (`Dockerfile` / `requirements-prod.txt`)**:
+   - Deploy `app.main:app` using `Dockerfile` (port `8080`) on a container host with a free tier (e.g., Google Cloud Run free tier, Render, Hugging Face Spaces Docker, or Koyeb).
+   - **Note on free-tier RAM/cold starts**: `nemoguardrails` + `flashrank` + `onnxruntime` require ~512 MB–1 GB RAM; 512 MB instances (e.g. Render Free) may hit memory pressure or 50s+ cold-start sleep delays.
+3. **Streamlit Frontend (`ui/st_cloud_ui.py`)**:
+   - Deploy `ui/st_cloud_ui.py` to **Streamlit Community Cloud** (free).
+   - Set `BACKEND_URL` (your deployed FastAPI URL) and optional `LOGFIRE_TOKEN` in Streamlit **App Secrets**.
 
 ---
 
