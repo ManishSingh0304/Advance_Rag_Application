@@ -66,7 +66,7 @@ def _ensure_python(force_venv: bool) -> Path:
     if not force_venv:
         for candidate in (ROOT / ".venv", ROOT / "tenvv"):
             py = _venv_python(candidate)
-            if py.exists() and _deps_installed(py):
+            if py.exists() and (candidate / "pyvenv.cfg").exists() and _deps_installed(py):
                 print(f"[setup] Using virtual environment: {candidate.name}")
                 return py
 
@@ -77,7 +77,9 @@ def _ensure_python(force_venv: bool) -> Path:
 
     venv_dir = ROOT / ".venv"
     py = _venv_python(venv_dir)
-    if not py.exists():
+    if not py.exists() or not (venv_dir / "pyvenv.cfg").exists():
+        if venv_dir.exists():
+            shutil.rmtree(venv_dir, ignore_errors=True)
         print(f"[setup] Creating virtual environment at {venv_dir} (first run only)...")
         subprocess.check_call([sys.executable, "-m", "venv", str(venv_dir)], cwd=ROOT)
     return py
